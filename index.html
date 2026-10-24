@@ -48,6 +48,11 @@
     }
     .level:active { transform: translateY(2px); border-color: #55b9a6; box-shadow: 0 2px 7px rgba(23,59,67,.1); }
     .level small { display: block; margin-top: 3px; font-size: 15px; color: #668187; font-weight: 500; }
+    #hands-select { width: min(440px, 90vw); display: none; flex-direction: column; align-items: center; gap: 12px; }
+    .ver { font-size: 13px; font-weight: 500; color: #668187; background: #edf7f4; border-radius: 9px; padding: 2px 8px; margin-left: 6px; vertical-align: middle; letter-spacing: 0; }
+    #subq { font-size: 21px; font-weight: 700; color: #1c655a; margin-top: 4px; }
+    #legend { display: none; font-size: 19px; font-weight: 700; background: #f2f8f6; border-radius: 14px; padding: 8px 14px; text-align: center; line-height: 1.7; }
+    #legend b.l { color: #f08a5d; } #legend b.s { color: #3f7fd9; }
 
     /* ---------- 遊戲 ---------- */
     #game { height: 100%; display: none; position: relative; }
@@ -150,10 +155,19 @@
 <!-- 選單 -->
 <div id="menu">
   <a href="./" class="round-btn home-btn" aria-label="回主頁">🏠</a>
-  <h1>🕘 時鐘練習</h1>
+  <h1>🕘 時鐘練習<span class="ver" id="ver"></span></h1>
   <div class="mode-select" id="mode-select">
     <button class="level" data-mode="general">一般版<small>自由調整時針和分針</small></button>
     <button class="level" data-mode="simple">簡單版<small>先調時針，再調分針</small></button>
+    <button class="level" data-mode="hands">認識長針和短針<small>分辨長針（分針）和短針（時針）</small></button>
+  </div>
+  <div id="hands-select">
+    <button class="level mode-back" id="hands-back">← 選擇版本</button>
+    <div id="hands-caption" style="margin:0 0 2px;color:#668187;font-size:20px;font-weight:700">認識長針和短針</div>
+    <button class="level" data-hands="learn">① 認識指針<small>點一點，聽聽看哪一根是哪一根</small></button>
+    <button class="level" data-hands="tap1">② 點點看（有顏色）<small>橘色是長針，藍色是短針</small></button>
+    <button class="level" data-hands="tap2">③ 點點看（沒有顏色）<small>自己看長短來分辨</small></button>
+    <button class="level" data-hands="drag">④ 撥撥看<small>把指定的指針撥到指定的數字</small></button>
   </div>
   <div id="level-select">
     <button class="level mode-back" id="mode-back">← 選擇版本</button>
@@ -183,7 +197,9 @@
           <span id="target">9:00</span>
           <button id="speak" aria-label="唸出時間">🔊</button>
         </div>
+        <div id="subq"></div>
       </div>
+      <div id="legend"><b class="l">🟧 長針</b>＝分針（告訴我們幾分）<br><b class="s">🟦 短針</b>＝時針（告訴我們幾點）</div>
       <div class="window" id="window">
         <span id="sky-icon">☀️</span>
         <div class="hill"></div>
@@ -206,6 +222,8 @@
 </div>
 
 <script>
+const APP_VER = 'v2026.10.25-1';   // 每次修改都要換版號，才看得出載入的是不是新版
+document.getElementById('ver').textContent = APP_VER;
 const QUESTIONS = 10;           // 每回合題數
 const NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
@@ -219,6 +237,11 @@ let total = 0;         // 時鐘目前時間，0~719 分鐘（12 小時制）
 let target = 0;        // 題目時間
 let ok = 0, ng = 0, qIndex = 0, locked = false;
 let session = 0;       // 每次開始或離開遊戲就 +1，用來取消還在等待中的流程
+let handsLevel = 'tap1';   // 認識長針和短針：learn 認識、tap1 點點看（有顏色）、tap2 點點看（沒顏色）、drag 撥撥看
+let handsKind = 'minute';  // 這一題問哪一根：minute 長針（分針）、hour 短針（時針）
+let handsNum = 1;          // 撥撥看：要撥到的數字 1～12
+let handsSpeech = '';
+const HAND_NAME = { minute: ['長針', '分針'], hour: ['短針', '時針'] };
 
 // ---------- 畫時鐘 ----------
 const svg = $('clock');
@@ -283,6 +306,16 @@ function render() {
   hourHand.setAttribute('transform', `rotate(${total / 2})`);
   minuteHand.style.pointerEvents = mode === 'simple' && simpleStage === 'hour' && !simpleHourReached ? 'none' : '';
   hourHand.style.pointerEvents = mode === 'simple' && simpleStage === 'minute' ? 'none' : '';
+  if (mode === 'hands') {
+    const drag = handsLevel === 'drag';
+    minuteHand.style.pointerEvents = drag && handsKind !== 'minute' ? 'none' : '';
+    hourHand.style.pointerEvents = drag && handsKind !== 'hour' ? 'none' : '';
+  }
+}
+
+function setHandColors(on) {   // 有顏色提示：長針橘色、短針藍色
+  hourHand.querySelector('polygon').setAttribute('fill', on ? '#3f7fd9' : '#208e7b');
+  minuteHand.querySelector('polygon').setAttribute('fill', on ? '#f08a5d' : '#55b9a6');
 }
 
 function flashHand(hand) {
@@ -304,6 +337,8 @@ const wrap = v => ((v % 720) + 720) % 720;
 
 function startDrag(hand, e) {
   if (locked) return;
+  if (mode === 'hands' && handsLevel !== 'drag') { onHandTap(hand); e.preventDefault(); return; }
+  if (mode === 'hands' && hand !== handsKind) return;
   if (mode === 'simple' && (
     (hand === 'minute' && simpleStage === 'hour' && !simpleHourReached)
     || (hand === 'hour' && simpleStage === 'minute')
@@ -473,7 +508,7 @@ function timeWords(t) {
   return m === 0 ? `${hw}點鐘` : `${hw}點${m}分`;
 }
 const PRAISES = ['好極了！', '做得好！', '你好棒！', '做對了！'];   // 答對時隨機唸一句
-const speakTarget =() => say(timeWords(target));
+const speakTarget = () => say(mode === 'hands' ? handsSpeech : timeWords(target));
 
 // ---------- 遊戲流程 ----------
 const fmt = t => `${Math.floor(t / 60) || 12}:${String(t % 60).padStart(2, '0')}`;
@@ -510,6 +545,87 @@ function newQuestion() {
   speakTarget();
 }
 
+// ---------- 認識長針和短針 ----------
+function resetHandsUI() {
+  setHandColors(false);
+  $('subq').textContent = ''; $('legend').style.display = 'none';
+  $('done').style.display = ''; $('done').textContent = '完成';
+  document.querySelector('.score').style.display = '';
+}
+const sepOK = t => { const a = (t % 60) * 6, b = t / 2, d = Math.abs(a - b) % 360; return Math.min(d, 360 - d) >= 50; };   // 兩根指針要分得開，不然看不出誰是誰
+function newHandsQuestion() {
+  locked = false;
+  handsKind = qIndex % 2 === 0 ? 'minute' : 'hour';   // 輪流問長針、短針
+  const [name, alias] = HAND_NAME[handsKind];
+  if (handsLevel === 'drag') {
+    handsNum = 1 + Math.floor(Math.random() * 12);
+    total = handsKind === 'hour' ? Math.floor(Math.random() * 12) * 60 : Math.floor(Math.random() * 144) * 5;   // 撥短針時分針指 12，短針剛好指在數字上
+    if (handsCorrect()) total = (total + (handsKind === 'hour' ? 300 : 175)) % 720;
+    $('target').textContent = `撥${name}到 ${handsNum}`;
+    handsSpeech = `請把${name}，也就是${alias}，撥到${handsNum}`;
+  } else {
+    do { total = Math.floor(Math.random() * 144) * 5; } while (!sepOK(total));
+    $('target').textContent = `點${name}`;
+    handsSpeech = `請點${name}，也就是${alias}`;
+  }
+  $('subq').textContent = `${name}＝${alias}`;
+  setHandColors(handsLevel === 'tap1');
+  $('legend').style.display = handsLevel === 'tap1' ? 'block' : 'none';
+  updateScore();
+  render();
+  flashHand(handsKind === 'minute' ? minuteHand : hourHand);
+  speakTarget();
+}
+const handsCorrect = () => handsKind === 'minute' ? total % 60 === (handsNum * 5) % 60 : Math.floor(total / 60) % 12 === handsNum % 12;
+
+function startHands(level) {
+  mode = 'hands'; handsLevel = level; ok = 0; ng = 0; qIndex = 0; total = 0; session++;
+  resetHandsUI();
+  $('menu').style.display = 'none';
+  $('result').style.display = 'none';
+  $('game').style.display = 'block';
+  if (level === 'learn') {   // 認識：時鐘停在 2:30，點一點兩根指針，聽它叫什麼名字
+    total = 150; locked = false;
+    setHandColors(true);
+    $('legend').style.display = 'block';
+    document.querySelector('.score').style.display = 'none';
+    $('done').textContent = '我學會了';
+    $('target').textContent = '長針＝分針';
+    $('subq').textContent = '短針＝時針';
+    $('progress').textContent = '點一點兩根指針，聽聽看';
+    handsSpeech = '長針就是分針，告訴我們幾分。短針就是時針，告訴我們幾點。點一點指針，聽聽看。';
+    render();
+    speakTarget();
+    return;
+  }
+  $('done').style.display = level === 'drag' ? '' : 'none';
+  newHandsQuestion();
+}
+
+function onHandTap(hand) {   // 點到指針（認識、點點看）
+  if (locked) return;
+  const [name, alias] = HAND_NAME[hand], node = hand === 'minute' ? minuteHand : hourHand;
+  if (handsLevel === 'learn') {
+    flashHand(node);
+    say(`這是${name}，也叫${alias}。${hand === 'minute' ? '長針指到幾，就是幾分' : '短針指到幾，就是幾點'}`);
+    return;
+  }
+  if (hand === handsKind) {
+    ok++; locked = true; soundOk(); toast('🎉'); updateScore();
+    const s = session;
+    wait(400).then(() => say(PRAISES[Math.floor(Math.random() * PRAISES.length)])).then(() => wait(300)).then(() => {
+      if (s !== session) return;
+      qIndex++;
+      if (qIndex >= QUESTIONS) showResult(); else newHandsQuestion();
+    });
+  } else {
+    ng++; soundNg(); toast('❌'); updateScore();
+    const [cn, ca] = HAND_NAME[handsKind];
+    setTimeout(() => flashHand(handsKind === 'minute' ? minuteHand : hourHand), 300);
+    setTimeout(() => say(`這是${name}。你要找的是${cn}，${cn}${handsKind === 'minute' ? '比較長' : '比較短'}，也叫${ca}`), 500);
+  }
+}
+
 function toast(txt) {
   const t = $('toast');
   t.textContent = txt;
@@ -519,6 +635,24 @@ function toast(txt) {
 
 $('done').addEventListener('click', () => {
   if (locked) return;
+  if (mode === 'hands' && handsLevel === 'learn') { backToMenu(); return; }
+  if (mode === 'hands') {   // 撥撥看：檢查指定的那一根有沒有撥到
+    const [name] = HAND_NAME[handsKind];
+    if (handsCorrect()) {
+      ok++; locked = true; soundOk(); toast('🎉'); updateScore();
+      const s = session;
+      wait(400).then(() => say(PRAISES[Math.floor(Math.random() * PRAISES.length)])).then(() => wait(300)).then(() => {
+        if (s !== session) return;
+        qIndex++;
+        if (qIndex >= QUESTIONS) showResult(); else newHandsQuestion();
+      });
+    } else {
+      ng++; soundNg(); toast('❌'); updateScore();
+      svg.classList.remove('shake'); void svg.offsetWidth; svg.classList.add('shake');
+      setTimeout(() => say(`再試一次，要撥的是${name}，要撥到${handsNum}`), 500);
+    }
+    return;
+  }
   if (total === target) {
     ok++; locked = true; soundOk(); toast('🎉');
     updateScore();
@@ -544,6 +678,7 @@ $('speak').addEventListener('click', speakTarget);
 $('target').addEventListener('click', speakTarget);
 
 $('help').addEventListener('click', () => {
+  if (mode === 'hands') { alert('長針比較長，也叫分針（告訴我們幾分）。\n短針比較短，也叫時針（告訴我們幾點）。'); return; }
   const m = target % 60, h = Math.floor(target / 60) || 12;
   const order = mode === 'simple' ? '\n簡單版：先調時針到正確小時，再調分針。' : '';
   alert(`提示：${order}\n長針（分針）指到 ${String(m).padStart(2, '0')}\n短針（時針）指到 ${h}${m ? ' 和 ' + (h % 12 + 1) + ' 之間' : ''}\n\n目前時鐘是 ${fmt(total)}`);
@@ -558,6 +693,7 @@ function showResult() {
 
 function startGame(s) {
   step = s; ok = 0; ng = 0; qIndex = 0; total = 0; session++;
+  resetHandsUI();
   render();
   $('menu').style.display = 'none';
   $('result').style.display = 'none';
@@ -568,6 +704,7 @@ function startGame(s) {
 document.querySelectorAll('#mode-select [data-mode]').forEach(b => b.addEventListener('click', () => {
   mode = b.dataset.mode;
   $('mode-select').style.display = 'none';
+  if (mode === 'hands') { $('hands-select').style.display = 'flex'; return; }
   $('level-select').style.display = 'flex';
   $('mode-caption').textContent = `${mode === 'simple' ? '簡單版' : '一般版'}：選擇練習難度`;
 }));
@@ -577,7 +714,15 @@ $('mode-back').addEventListener('click', () => {
 });
 document.querySelectorAll('#level-select [data-step]').forEach(b =>
   b.addEventListener('click', () => startGame(+b.dataset.step)));
-$('again').addEventListener('click', () => startGame(step));
+document.querySelectorAll('#hands-select [data-hands]').forEach(b => b.addEventListener('click', () => startHands(b.dataset.hands)));
+$('hands-back').addEventListener('click', () => { $('hands-select').style.display = 'none'; $('mode-select').style.display = 'flex'; });
+$('again').addEventListener('click', () => mode === 'hands' ? startHands(handsLevel) : startGame(step));
+function backToMenu() {
+  session++;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  $('game').style.display = 'none';
+  $('menu').style.display = 'flex';
+}
 $('back').addEventListener('click', () => {
   session++;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
