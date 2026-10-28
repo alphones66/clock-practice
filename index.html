@@ -53,6 +53,9 @@
     #subq { font-size: 21px; font-weight: 700; color: #1c655a; margin-top: 4px; }
     #legend { display: none; font-size: 19px; font-weight: 700; background: #f2f8f6; border-radius: 14px; padding: 8px 14px; text-align: center; line-height: 1.7; }
     #legend b.l { color: #f08a5d; } #legend b.s { color: #3f7fd9; }
+    #colorBtn { display: none; font-size: 17px; padding: 6px 16px; border-radius: 999px; border: 3px solid #55b9a6; background: #fff; color: #1c655a; font-weight: 700; }
+    #colorBtn.off { border-color: #bbb; color: #777; }
+    #subq b.l { color: #f08a5d; } #subq b.s { color: #3f7fd9; }
 
     /* ---------- 遊戲 ---------- */
     #game { height: 100%; display: none; position: relative; }
@@ -199,6 +202,7 @@
         </div>
         <div id="subq"></div>
       </div>
+      <button id="colorBtn" type="button">🎨 顏色提示：開</button>
       <div id="legend"><b class="l">🟧 長針</b>＝分針（告訴我們幾分）<br><b class="s">🟦 短針</b>＝時針（告訴我們幾點）</div>
       <div class="window" id="window">
         <span id="sky-icon">☀️</span>
@@ -222,7 +226,7 @@
 </div>
 
 <script>
-const APP_VER = 'v2026.10.25-1';   // 每次修改都要換版號，才看得出載入的是不是新版
+const APP_VER = 'v2026.10.28-1';   // 每次修改都要換版號，才看得出載入的是不是新版
 document.getElementById('ver').textContent = APP_VER;
 const QUESTIONS = 10;           // 每回合題數
 const NS = 'http://www.w3.org/2000/svg';
@@ -390,6 +394,7 @@ svg.addEventListener('pointermove', e => {
     flashHand(minuteHand);
   }
   if (total !== before) soundTick();
+  paintStage();
   render();
 });
 const endDrag = () => { dragging = null; };
@@ -542,12 +547,36 @@ function newQuestion() {
   locked = false;
   render();
   if (mode === 'simple') flashHand(simpleStage === 'hour' ? hourHand : minuteHand);
+  paintStage();
   speakTarget();
+}
+
+// ---------- 顏色提示：一般版、簡單版也用「長針橘色、短針藍色」，才不會兩根針長得一樣分不出來 ----------
+// 家長可以按「顏色提示」關掉（記在這台裝置上），之後慢慢練習不靠顏色
+const colorOn = () => { try { return localStorage.getItem('clockColor') !== 'off'; } catch (_) { return true; } };
+function applyColors() {
+  const on = colorOn();
+  setHandColors(on);
+  $('legend').style.display = on ? 'block' : 'none';
+  $('colorBtn').style.display = 'inline-block';
+  $('colorBtn').textContent = on ? '🎨 顏色提示：開' : '🎨 顏色提示：關';
+  $('colorBtn').classList.toggle('off', !on);
+}
+$('colorBtn').addEventListener('click', () => {
+  try { localStorage.setItem('clockColor', colorOn() ? 'off' : 'on'); } catch (_) {}
+  applyColors(); paintStage();
+});
+// 簡單版：清楚寫出「現在要調哪一根」
+function paintStage() {
+  if (mode !== 'simple') return;
+  const hour = simpleStage === 'hour', on = colorOn();
+  $('subq').innerHTML = hour ? `現在調：<b class="s">${on ? '🟦 ' : ''}短針（時針）</b>` : `現在調：<b class="l">${on ? '🟧 ' : ''}長針（分針）</b>`;
 }
 
 // ---------- 認識長針和短針 ----------
 function resetHandsUI() {
   setHandColors(false);
+  $('colorBtn').style.display = 'none';
   $('subq').textContent = ''; $('legend').style.display = 'none';
   $('done').style.display = ''; $('done').textContent = '完成';
   document.querySelector('.score').style.display = '';
@@ -694,6 +723,7 @@ function showResult() {
 function startGame(s) {
   step = s; ok = 0; ng = 0; qIndex = 0; total = 0; session++;
   resetHandsUI();
+  applyColors();
   render();
   $('menu').style.display = 'none';
   $('result').style.display = 'none';
