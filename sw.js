@@ -1,4 +1,4 @@
-const CACHE = 'clock-pages-v9';
+const CACHE = 'clock-pages-v10';
 const FILES = [
   './',
   'index.html',
